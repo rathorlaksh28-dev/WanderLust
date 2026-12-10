@@ -1,6 +1,8 @@
+import NearMeFilter from "./NearMeFilter";
+
 const CATEGORIES = ["Rooms", "Trending", "Mountains", "Beach", "City", "Farms", "Camping", "Luxury"];
 
-export default function FilterBar({ search, setSearch, params, setParam }) {
+export default function FilterBar({ search, setSearch, params, setParam, near, onToggleNear, locating, geoMsg }) {
   const activeCategory = params.get("category") || "All";
 
   return (
@@ -19,6 +21,12 @@ export default function FilterBar({ search, setSearch, params, setParam }) {
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
+
+      {/* Near me: live location, nearest se farthest */}
+      <NearMeFilter
+        near={near}
+        onToggleNear={onToggleNear} locating={locating} geoMsg={geoMsg}
+      />
 
       {/* Category tabs: aria-pressed se screen reader ko pata chalta hai kaun sa selected hai */}
       <div role="group" aria-label="Filter by category" className="flex gap-2 overflow-x-auto pb-1">
@@ -76,9 +84,10 @@ export default function FilterBar({ search, setSearch, params, setParam }) {
             id="sort"
             name="sort"
             className="input !w-48"
-            value={params.get("sort") || "newest"}
+            value={params.get("sort") || (near ? "nearest" : "newest")}
             onChange={(e) => setParam("sort", e.target.value)}
           >
+            {near && <option value="nearest">Nearest first</option>}
             <option value="newest">Newest</option>
             <option value="price_asc">Price: low to high</option>
             <option value="price_desc">Price: high to low</option>

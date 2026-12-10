@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import api, { getError } from "../api/axios";
 import { useAuth } from "../context/AuthContext";
-import { addDays, formatPrice, loadRazorpay, nightsBetween, todayStr } from "../utils";
+import { addDays, formatDate, formatPrice, loadRazorpay, nightsBetween, todayStr } from "../utils";
 
 export default function BookingBox({ listing, isOwner }) {
   const { user } = useAuth();
@@ -15,7 +15,19 @@ export default function BookingBox({ listing, isOwner }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
+  // Booked / hold wali dates (server se). User ko Reserve dabane se pehle hi pata chal jata hai.
+  const [booked, setBooked] = useState([]);
+  const loadBooked = useCallback(() => {
+    api.get(`/listings/${listing._id}/availability`).then((res) => setBooked(res.data.ranges)).catch(() => {});
+  }, [listing._id]);
+  useEffect(() => {
+    loadBooked();
+  }, [loadBooked]);
+
   const nights = checkIn && checkOut ? nightsBetween(checkIn, checkOut) : 0;
+  // overlap rule server jaisa: newIn < oldOut aur newOut > oldIn
+  const clash =
+    nights > 0 && booked.some((r) => checkIn < r.checkOut.slice(0, 10) && checkOut > r.checkIn.slice(0, 10));
   const total = nights > 0 ? nights * listing.price : 0; // sirf dikhane ke liye, asli amount server calculate karta hai
 
   const handleCheckIn = (value) => {
@@ -28,6 +40,7 @@ export default function BookingBox({ listing, isOwner }) {
     setError("");
     if (!user.phone) return setError("A mobile number is required to book. Add it in your Profile (click your name at the top).");
     if (nights < 1) return setError("Please select check-in and check-out dates");
+    if (clash) return setError("These dates are already booked. Please choose other dates.");
 
     setLoading(true);
     try {
@@ -50,7 +63,13 @@ export default function BookingBox({ listing, isOwner }) {
         // 3) Payment success -> server signature verify karega, tab booking confirm hogi
         handler: async (response) => {
           try {
-            await api.post("/payments/verify", response);
+            const { data: v } = await api.post("/payments/verify", response);
+            if (v.booking?.status !== "confirmed") {
+              // Payment ke beech booking cancel ho gayi thi: server paisa wapas kar deta hai
+              setError("This booking was cancelled, so your payment is being refunded automatically.");
+              setLoading(false);
+              return;
+            }
             navigate("/bookings", { state: { justBooked: true } });
           } catch (err) {
             setError(getError(err));
@@ -59,7 +78,7 @@ export default function BookingBox({ listing, isOwner }) {
         },
         modal: {
           ondismiss: () => {
-            setError("Payment cancelled. Your dates are held for 15 minutes.");
+            setError("Payment cancelled. Your dates are held for 15 minutes. Tap Reserve & Pay to try again.");
             setLoading(false);
           },
         },
@@ -71,6 +90,7 @@ export default function BookingBox({ listing, isOwner }) {
       rzp.open();
     } catch (err) {
       setError(err.response ? getError(err) : err.message);
+      if (err.response?.status === 409) loadBooked(); // dates abhi kisi ne le li -> list taaza karo
       setLoading(false);
     }
   };
@@ -95,6 +115,18 @@ export default function BookingBox({ listing, isOwner }) {
             </label>
           </div>
 
+          {booked.length > 0 && (
+            <div className="rounded-lg bg-amber-50 p-2 text-xs text-amber-800">
+              <p className="font-semibold">Already booked</p>
+              <ul className="mt-1 space-y-0.5">
+                {booked.slice(0, 5).map((r, i) => (
+                  <li key={i}>{formatDate(r.checkIn)} → {formatDate(r.checkOut)}</li>
+                ))}
+                {booked.length > 5 && <li>+ {booked.length - 5} more</li>}
+              </ul>
+            </div>
+          )}
+
           <label className="block text-xs text-gray-500">Guests
             <select className="input mt-1" value={guests} onChange={(e) => setGuests(Number(e.target.value))}>
               {Array.from({ length: listing.maxGuests }, (_, i) => i + 1).map((n) => (
@@ -110,8 +142,12 @@ export default function BookingBox({ listing, isOwner }) {
             </div>
           )}
 
+          {clash && <p className="rounded bg-red-50 p-2 text-sm text-red-600">These dates overlap an existing booking. Please pick other dates.</p>}
           {error && <p className="rounded bg-red-50 p-2 text-sm text-red-600">{error}</p>}
-          <button className="btn" onClick={handleReserve} disabled={loading}>
+          <p className="text-xs text-gray-500">
+            Check-in from {listing.checkInTime || "12:00"} · Check-out by {listing.checkOutTime || "11:00"}
+          </p>
+          <button className="btn" onClick={handleReserve} disabled={loading || clash}>
             {loading ? "Please wait..." : user ? "Reserve & Pay" : "Login to reserve"}
           </button>
           <p className="text-center text-xs text-gray-500">Test mode: use card 4111 1111 1111 1111</p>

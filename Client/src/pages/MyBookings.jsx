@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import api, { getError } from "../api/axios";
-import { formatDate, formatPrice } from "../utils";
+import { formatDate, formatPrice, stayTime } from "../utils";
+import ConfirmDialog from "../components/ConfirmDialog";
 import ImageWithFallback from "../components/ImageWithFallback";
 
 const BADGE = {
@@ -19,6 +20,15 @@ export default function MyBookings() {
     state?.justBooked ? "Payment successful! Your booking is confirmed." : ""
   );
 
+  const [dialog, setDialog] = useState(null); // { title, message, confirmText, run }
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now()); // pending hold ka countdown
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, []);
+
   const load = useCallback(() => {
     api
       .get("/bookings/mine")
@@ -30,59 +40,71 @@ export default function MyBookings() {
     load();
   }, [load]);
 
-  const handleCancel = async (b) => {
-    const daysLeft = (new Date(b.checkIn) - new Date()) / (24 * 60 * 60 * 1000);
+  const runDialog = async () => {
+    if (!dialog) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await dialog.run();
+    } catch (err) {
+      setError(getError(err));
+    } finally {
+      setBusy(false);
+      setDialog(null);
+    }
+  };
+
+  const handleCancel = (b) => {
+    const checkInAt = stayTime(b.checkIn, b.checkInTime || "12:00");
+    const daysLeft = (checkInAt - new Date()) / (24 * 60 * 60 * 1000);
     const policy =
       b.status === "pending"
-        ? "No payment was taken for this booking."
+        ? "If you have already paid, the amount will be refunded automatically."
         : daysLeft >= 2
           ? `You will get a full refund of ${formatPrice(b.totalAmount)}.`
           : "Check-in is within 2 days, so no refund will be given.";
-    if (!window.confirm(`Cancel this booking?\n\n${policy}`)) return;
-
-    setError("");
-    setMessage("");
-    try {
-      const { data } = await api.patch(`/bookings/${b._id}/cancel`, {});
-      setMessage(
-        data.refundAmount > 0
-          ? `Booking cancelled. Refund of ${formatPrice(data.refundAmount)} initiated.`
-          : "Booking cancelled."
-      );
-      load();
-    } catch (err) {
-      setError(getError(err));
-    }
+    setDialog({
+      title: "Cancel this booking?",
+      message: policy,
+      confirmText: "Yes, cancel booking",
+      run: async () => {
+        const { data } = await api.patch(`/bookings/${b._id}/cancel`, {});
+        setMessage(
+          data.refundAmount > 0
+            ? `Booking cancelled. Refund of ${formatPrice(data.refundAmount)} initiated.`
+            : "Booking cancelled."
+        );
+        load();
+      },
+    });
   };
 
-  const handleDelete = async (b) => {
-    if (!window.confirm("Remove this booking from your list?")) return;
-    setError("");
-    setMessage("");
-    try {
-      await api.delete(`/bookings/${b._id}`);
-      setMessage("Booking removed.");
-      load();
-    } catch (err) {
-      setError(getError(err));
-    }
-  };
+  const handleDelete = (b) =>
+    setDialog({
+      title: "Remove this booking?",
+      message: "It will be removed from your list.",
+      confirmText: "Remove",
+      run: async () => {
+        await api.delete(`/bookings/${b._id}`);
+        setMessage("Booking removed.");
+        load();
+      },
+    });
 
-  const handleClearCancelled = async () => {
-    const count =
-      bookings?.filter((b) => ["cancelled", "expired"].includes(b.status)).length || 0;
+  const handleClearCancelled = () => {
+    const count = bookings?.filter((b) => ["cancelled", "expired"].includes(b.status)).length || 0;
     if (count === 0) return;
-    if (!window.confirm(`Remove all ${count} cancelled/expired booking(s)?`)) return;
-
-    setError("");
-    setMessage("");
-    try {
-      const { data } = await api.delete("/bookings/clear-cancelled");
-      setMessage(`${data.deleted} booking(s) removed.`);
-      load();
-    } catch (err) {
-      setError(getError(err));
-    }
+    setDialog({
+      title: `Remove ${count} cancelled/expired booking(s)?`,
+      message: "They will be removed from your list.",
+      confirmText: "Remove all",
+      run: async () => {
+        const { data } = await api.delete("/bookings/clear-cancelled");
+        setMessage(`${data.deleted} booking(s) removed.`);
+        load();
+      },
+    });
   };
 
   if (!bookings && !error) {
@@ -125,9 +147,15 @@ export default function MyBookings() {
 
       <div className="space-y-4">
         {bookings?.map((b) => {
-          const upcoming = new Date(b.checkIn) > new Date();
+          const checkInAt = stayTime(b.checkIn, b.checkInTime || "12:00");
+          const checkOutAt = stayTime(b.checkOut, b.checkOutTime || "11:00");
+          const upcoming = checkInAt > new Date();
+          const holdLeftMin = b.status === "pending" && b.holdExpiresAt ? Math.ceil((new Date(b.holdExpiresAt) - now) / 60000) : 0;
+          const holdActive = b.status === "pending" && holdLeftMin > 0;
+          const lapsed = b.status === "pending" && !holdActive; // hold khatam, cron abhi chala nahi
+          const shownStatus = lapsed ? "expired" : b.status;
           const completed =
-            b.status === "confirmed" && new Date(b.checkOut) < new Date();
+            b.status === "confirmed" && checkOutAt < new Date();
           const host = b.listing?.owner;
           const canDelete = ["cancelled", "expired"].includes(b.status);
 
@@ -160,9 +188,9 @@ export default function MyBookings() {
                     {b.listing?.title}
                   </Link>
                   <span
-                    className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold capitalize ${BADGE[b.status]}`}
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold capitalize ${BADGE[shownStatus]}`}
                   >
-                    {b.status}
+                    {shownStatus}
                   </span>
                 </div>
 
@@ -174,6 +202,21 @@ export default function MyBookings() {
                   {b.nights} night{b.nights > 1 ? "s" : ""} · {b.guests} guest
                   {b.guests > 1 ? "s" : ""}
                 </p>
+                <p className="text-sm text-gray-500">
+                  Check-in from {b.checkInTime || "12:00"} · Check-out by {b.checkOutTime || "11:00"}
+                </p>
+                {holdActive && (
+                  <p className="mt-1 rounded bg-yellow-50 p-2 text-sm text-yellow-800">
+                    Dates held for {holdLeftMin} more min. If you closed the payment, reserve again from the{" "}
+                    <Link to={`/listings/${b.listing?._id}`} className="font-semibold underline">listing page</Link>.
+                  </p>
+                )}
+                {lapsed && (
+                  <p className="mt-1 text-sm text-gray-600">
+                    Payment time ran out and the dates were released.{" "}
+                    <Link to={`/listings/${b.listing?._id}`} className="font-semibold text-brand">Book again</Link>
+                  </p>
+                )}
                 <p className="text-sm">
                   <b>{formatPrice(b.totalAmount)}</b>
                   {b.payment?.refundAmount > 0 && (
@@ -191,7 +234,7 @@ export default function MyBookings() {
                 )}
 
                 <div className="mt-2 flex flex-wrap gap-4 text-sm">
-                  {["pending", "confirmed"].includes(b.status) && upcoming && (
+                  {(holdActive || b.status === "confirmed") && upcoming && (
                     <button
                       onClick={() => handleCancel(b)}
                       className="font-semibold text-red-600"
@@ -232,6 +275,17 @@ export default function MyBookings() {
           );
         })}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(dialog)}
+        title={dialog?.title}
+        message={dialog?.message}
+        confirmText={dialog?.confirmText}
+        cancelText="Keep it"
+        loading={busy}
+        onConfirm={runDialog}
+        onCancel={() => !busy && setDialog(null)}
+      />
     </div>
   );
 }

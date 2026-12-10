@@ -14,6 +14,8 @@ const bookingSchema = new mongoose.Schema(
       enum: ["pending", "confirmed", "cancelled", "expired"],
       default: "pending",
     },
+    checkInTime: { type: String, default: "12:00" }, // booking ke waqt listing ka time (baad me host badle to purani booking na badle)
+    checkOutTime: { type: String, default: "11:00" },
     holdExpiresAt: Date, // pending booking 15 min dates hold karti hai
     payment: {
       orderId: String,

@@ -26,3 +26,15 @@ export const loadRazorpay = () =>
     script.onerror = () => resolve(false);
     document.body.appendChild(script);
   });
+
+// Check-in ka asli samay (IST): date ("2026-12-01T00:00:00.000Z") + "HH:MM"
+export const stayTime = (dateIso, hhmm = "12:00") => new Date(`${String(dateIso).slice(0, 10)}T${hhmm}:00+05:30`);
+
+// Do jagah ke beech seedhi doori (km). Live location ("You are X km away") ke liye
+export const distanceKm = (lat1, lng1, lat2, lng2) => {
+  const rad = (d) => (d * Math.PI) / 180;
+  const a =
+    Math.sin(rad(lat2 - lat1) / 2) ** 2 +
+    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lng2 - lng1) / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};

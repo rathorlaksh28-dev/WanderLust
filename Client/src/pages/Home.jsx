@@ -17,6 +17,9 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [error, setError] = useState("");
+  const [near, setNear] = useState(null); // { lat, lng } - sirf memory me, URL ya storage me nahi (privacy)
+  const [locating, setLocating] = useState(false);
+  const [geoMsg, setGeoMsg] = useState("");
   const [retry, setRetry] = useState(0); // "Try again" dabane par +1 -> fetch dobara chalta hai
 
   const page = Number(params.get("page")) || 1;
@@ -33,7 +36,39 @@ export default function Home() {
 
   const clearFilters = () => {
     setSearch("");
+    setNear(null);
     setParams({});
+  };
+
+  const toggleNear = () => {
+    setGeoMsg("");
+    if (near) {
+      setNear(null);
+      // sort + page ek saath saaf karo (alag alag setParam se ek doosre ko overwrite kar dete)
+      const next = new URLSearchParams(params);
+      if (next.get("sort") === "nearest") next.delete("sort");
+      next.delete("page");
+      setParams(next);
+      return;
+    }
+    if (!navigator.geolocation) return setGeoMsg("Your browser does not support location. Search by city instead.");
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setNear({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setLocating(false);
+        if (page > 1) setParam("page", "");
+      },
+      (err) => {
+        setLocating(false);
+        setGeoMsg(
+          err.code === 1
+            ? "Location permission denied. Allow it in your browser settings, or search by city."
+            : "Could not get your location. Please try again or search by city."
+        );
+      },
+      { timeout: 10000, maximumAge: 60000 }
+    );
   };
 
   // Debounced search ko URL me daalo
@@ -48,12 +83,18 @@ export default function Home() {
     setLoading(true);
     setError("");
     api
-      .get("/listings", { params: Object.fromEntries(params) })
+      .get("/listings", {
+        params: {
+          ...Object.fromEntries(params),
+          ...(near ? { lat: near.lat, lng: near.lng } : {}), // radius nahi bhejte: sab stays, nearest pehle
+          ...(params.get("sort") === "nearest" ? { sort: "" } : {}),
+        },
+      })
       .then((res) => !ignore && setData(res.data))
       .catch((err) => !ignore && setError(getError(err)))
       .finally(() => !ignore && setLoading(false));
     return () => { ignore = true; };
-  }, [params, retry]);
+  }, [params, retry, near]);
 
   // Skeleton tabhi dikhao jab loading 150ms se lambi ho (fast response pe flicker nahi hota)
   useEffect(() => {
@@ -67,7 +108,10 @@ export default function Home() {
 
   return (
     <div className="mx-auto max-w-6xl py-6">
-      <FilterBar search={search} setSearch={setSearch} params={params} setParam={setParam} />
+      <FilterBar
+        search={search} setSearch={setSearch} params={params} setParam={setParam}
+        near={near} onToggleNear={toggleNear} locating={locating} geoMsg={geoMsg}
+      />
 
       {error ? (
         <div role="alert" className="mt-6 rounded-xl border border-red-200 bg-red-50 p-6 text-center">
@@ -91,11 +135,13 @@ export default function Home() {
       ) : (
         <>
           <p role="status" className="mt-4 text-sm text-gray-600">
-            {data.total} stay{data.total === 1 ? "" : "s"} found{category ? ` in ${category}` : ""}
+            {data.total} stay{data.total === 1 ? "" : "s"} found{category ? ` in ${category}` : ""}{near ? ", nearest first" : ""}
           </p>
           {data.listings.length === 0 ? (
             <div className="mt-10 text-center">
-              <p className="text-gray-700">No stays match your filters{category ? ` in "${category}"` : ""}.</p>
+              <p className="text-gray-700">
+                No stays match your filters{category ? ` in "${category}"` : ""}.
+              </p>
               <button type="button" onClick={clearFilters} className="mt-3 font-semibold text-brand underline">
                 Clear all filters
               </button>

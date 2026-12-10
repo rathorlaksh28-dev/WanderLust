@@ -1,8 +1,16 @@
+const { Resend } = require("resend");
 const Booking = require("../models/Booking");
-const { getTransporter } = require("./sendEmail");
 const escapeHtml = require("./escapeHtml");
 
-const formatDate = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+const resend = new Resend(process.env.RESEND_API_KEY);
+
+const phoneOrNote = (p) => (p ? escapeHtml(p) : "Not provided (contact via email)");
+const formatDate = (d) =>
+  new Date(d).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 
 // Booking Confirm hone par Guest aur Host dono ko receipt bhejta hai
 async function sendBookingConfirmedEmails(bookingId) {
@@ -20,7 +28,6 @@ async function sendBookingConfirmedEmails(bookingId) {
     const guest = booking.guest;
     const listing = booking.listing;
     const host = listing.owner;
-    const transporter = getTransporter();
 
     const titleSafe = escapeHtml(listing.title);
     const locationSafe = escapeHtml(`${listing.location}, ${listing.country}`);
@@ -30,8 +37,8 @@ async function sendBookingConfirmedEmails(bookingId) {
     const outDate = formatDate(booking.checkOut);
 
     // 1. Guest Receipt Email
-    await transporter.sendMail({
-      from: `"Wanderlust" <${process.env.RESEND_API_KEY}>`,
+    await resend.emails.send({
+      from: "Wanderlust Support <onboarding@resend.dev>",
       to: guest.email,
       subject: `Booking Confirmed: ${listing.title} - Wanderlust`,
       html: `
@@ -42,6 +49,7 @@ async function sendBookingConfirmedEmails(bookingId) {
             <p style="margin:4px 0"><b>Listing:</b> ${titleSafe}</p>
             <p style="margin:4px 0"><b>Location:</b> ${locationSafe}</p>
             <p style="margin:4px 0"><b>Dates:</b> ${inDate} to ${outDate} (${booking.nights} night${booking.nights > 1 ? "s" : ""})</p>
+            <p style="margin:4px 0"><b>Check-in / Check-out:</b> from ${escapeHtml(booking.checkInTime || "12:00")} / by ${escapeHtml(booking.checkOutTime || "11:00")} (IST)</p>
             <p style="margin:4px 0"><b>Guests:</b> ${booking.guests}</p>
             <p style="margin:4px 0"><b>Amount Paid:</b> ₹${booking.totalAmount.toLocaleString("en-IN")}</p>
             <p style="margin:4px 0"><b>Booking ID:</b> ${booking._id}</p>
@@ -49,7 +57,7 @@ async function sendBookingConfirmedEmails(bookingId) {
           <div style="margin:16px 0">
             <h4 style="margin-bottom:6px">Host Contact Details:</h4>
             <p style="margin:2px 0"><b>Host:</b> ${hostNameSafe}</p>
-            <p style="margin:2px 0"><b>Phone:</b> ${host.phone}</p>
+            <p style="margin:2px 0"><b>Phone:</b> ${phoneOrNote(host.phone)}</p>
             <p style="margin:2px 0"><b>Email:</b> ${host.email}</p>
           </div>
           <p style="font-size:12px;color:#6b7280;border-top:1px solid #e5e7eb;padding-top:12px">
@@ -60,8 +68,8 @@ async function sendBookingConfirmedEmails(bookingId) {
     });
 
     // 2. Host Notification Email
-    await transporter.sendMail({
-      from: `"Wanderlust" <${process.env.RESEND_API_KEY}>`,
+    await resend.emails.send({
+      from: "Wanderlust Support <onboarding@resend.dev>",
       to: host.email,
       subject: `New Booking Confirmed: ${listing.title} - Wanderlust`,
       html: `
@@ -71,6 +79,7 @@ async function sendBookingConfirmedEmails(bookingId) {
           <div style="background:#f9fafb;padding:12px 16px;border-radius:6px;margin:16px 0">
             <p style="margin:4px 0"><b>Listing:</b> ${titleSafe}</p>
             <p style="margin:4px 0"><b>Dates:</b> ${inDate} to ${outDate} (${booking.nights} night${booking.nights > 1 ? "s" : ""})</p>
+            <p style="margin:4px 0"><b>Check-in / Check-out:</b> from ${escapeHtml(booking.checkInTime || "12:00")} / by ${escapeHtml(booking.checkOutTime || "11:00")} (IST)</p>
             <p style="margin:4px 0"><b>Guests:</b> ${booking.guests}</p>
             <p style="margin:4px 0"><b>Payout Amount:</b> ₹${booking.totalAmount.toLocaleString("en-IN")}</p>
             <p style="margin:4px 0"><b>Booking ID:</b> ${booking._id}</p>
@@ -78,18 +87,20 @@ async function sendBookingConfirmedEmails(bookingId) {
           <div style="margin:16px 0">
             <h4 style="margin-bottom:6px">Guest Contact Details:</h4>
             <p style="margin:2px 0"><b>Guest:</b> ${guestNameSafe}</p>
-            <p style="margin:2px 0"><b>Phone:</b> ${guest.phone}</p>
+            <p style="margin:2px 0"><b>Phone:</b> ${phoneOrNote(guest.phone)}</p>
             <p style="margin:2px 0"><b>Email:</b> ${guest.email}</p>
           </div>
         </div>
       `,
     });
+
+    console.log("Booking confirmed emails sent successfully");
   } catch (err) {
-    console.error("Failed to send booking confirmed email:", err.message);
+    console.error("Failed to send booking confirmed emails:", err.message);
   }
 }
 
-// Booking Cancel hone par Guest aur Host dono ko notification bhejta hai
+// Booking Cancel hone par Guest aur Host dono ko email
 async function sendBookingCancelledEmails(bookingId, refundAmount = 0) {
   try {
     const booking = await Booking.findById(bookingId)
@@ -105,7 +116,6 @@ async function sendBookingCancelledEmails(bookingId, refundAmount = 0) {
     const guest = booking.guest;
     const listing = booking.listing;
     const host = listing.owner;
-    const transporter = getTransporter();
 
     const titleSafe = escapeHtml(listing.title);
     const guestNameSafe = escapeHtml(guest.username);
@@ -119,8 +129,8 @@ async function sendBookingCancelledEmails(bookingId, refundAmount = 0) {
         : `No refund was applicable per policy (cancelled less than 2 days before check-in).`;
 
     // 1. Guest Cancellation Email
-    await transporter.sendMail({
-      from: `"Wanderlust" <${process.env.RESEND_API_KEY}>`,
+    await resend.emails.send({
+      from: "Wanderlust Support <onboarding@resend.dev>",
       to: guest.email,
       subject: `Booking Cancelled: ${listing.title} - Wanderlust`,
       html: `
@@ -137,8 +147,8 @@ async function sendBookingCancelledEmails(bookingId, refundAmount = 0) {
     });
 
     // 2. Host Cancellation Email
-    await transporter.sendMail({
-      from: `"Wanderlust" <${process.env.RESEND_API_KEY}>`,
+    await resend.emails.send({
+      from: "Wanderlust Support <onboarding@resend.dev>",
       to: host.email,
       subject: `Booking Cancelled: ${listing.title} - Wanderlust`,
       html: `
@@ -149,6 +159,8 @@ async function sendBookingCancelledEmails(bookingId, refundAmount = 0) {
         </div>
       `,
     });
+
+    console.log("Booking cancelled emails sent successfully");
   } catch (err) {
     console.error("Failed to send booking cancelled email:", err.message);
   }

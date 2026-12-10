@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import api, { getError } from "../api/axios";
 
 const CATEGORIES = ["Rooms", "Trending", "Mountains", "Beach", "City", "Farms", "Camping", "Luxury"];
-const EMPTY = { title: "", description: "", location: "", country: "", price: "", maxGuests: 2, category: "Rooms" };
+const EMPTY = { title: "", description: "", location: "", country: "", price: "", maxGuests: 2, category: "Rooms", checkInTime: "12:00", checkOutTime: "11:00" };
 
 // Ek hi form: /host/new (create) aur /host/:id/edit (update)
 export default function ListingForm() {
@@ -27,6 +27,7 @@ export default function ListingForm() {
         setForm({
           title: l.title, description: l.description, location: l.location, country: l.country,
           price: l.price, maxGuests: l.maxGuests, category: l.category,
+          checkInTime: l.checkInTime || "12:00", checkOutTime: l.checkOutTime || "11:00",
         });
         setPreview(l.image?.url || "");
       })
@@ -74,6 +75,15 @@ export default function ListingForm() {
         <input className="input" name="country" placeholder="Country" value={form.country} onChange={handleChange} required />
         <input className="input" type="number" min="1" name="price" placeholder="Price per night (₹)" value={form.price} onChange={handleChange} required />
         <input className="input" type="number" min="1" max="20" name="maxGuests" placeholder="Max guests" value={form.maxGuests} onChange={handleChange} required />
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="text-sm text-gray-600">Check-in time (from)
+          <input className="input mt-1" type="time" name="checkInTime" value={form.checkInTime} onChange={handleChange} required />
+        </label>
+        <label className="text-sm text-gray-600">Check-out time (by)
+          <input className="input mt-1" type="time" name="checkOutTime" value={form.checkOutTime} onChange={handleChange} required />
+        </label>
       </div>
 
       <select className="input" name="category" value={form.category} onChange={handleChange}>

@@ -11,6 +11,7 @@ const password = Joi.string()
   .pattern(/[A-Za-z]/)
   .pattern(/\d/)
   .messages({ "string.pattern.base": "Password must contain at least one letter and one number" });
+const timeHHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const otp = Joi.string().pattern(/^\d{6}$/).required().messages({
   "string.pattern.base": "OTP must be 6 digits",
 });
@@ -55,6 +56,8 @@ module.exports = {
     price: Joi.number().min(1).required(),
     maxGuests: Joi.number().integer().min(1).max(20).default(2),
     category: Joi.string().valid(...CATEGORIES).default("Rooms"),
+    checkInTime: Joi.string().pattern(timeHHMM).default("12:00").messages({ "string.pattern.base": "Check-in time must be HH:MM" }),
+    checkOutTime: Joi.string().pattern(timeHHMM).default("11:00").messages({ "string.pattern.base": "Check-out time must be HH:MM" }),
   }),
   review: Joi.object({
     rating: Joi.number().integer().min(1).max(5).required(),

@@ -10,6 +10,8 @@ const listingSchema = new mongoose.Schema(
     price: { type: Number, required: true, min: 0 }, // per night, INR
     maxGuests: { type: Number, default: 2, min: 1 },
     category: { type: String, enum: CATEGORIES, default: "Rooms" },
+    checkInTime: { type: String, default: "12:00" },  // HH:MM (IST)
+    checkOutTime: { type: String, default: "11:00" },
     location: { type: String, required: true },
     country: { type: String, required: true },
     geometry: {
@@ -25,6 +27,7 @@ const listingSchema = new mongoose.Schema(
 
 listingSchema.index({ price: 1 });
 listingSchema.index({ category: 1 });
+listingSchema.index({ geometry: "2dsphere" }); // "Near me" search ($geoNear) ke liye zaroori
 
 module.exports = mongoose.model("Listing", listingSchema);
 module.exports.CATEGORIES = CATEGORIES;

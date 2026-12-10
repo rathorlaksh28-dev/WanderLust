@@ -10,6 +10,8 @@ const hmac = (secret, data) => crypto.createHmac("sha256", secret).update(data).
 // Booking ko confirm karta hai. verify API aur webhook dono yahi use karte hain (idempotent: dobara chale to koi problem nahi)
 async function confirmBooking(booking, paymentId) {
   if (booking.status === "confirmed") return booking;
+  // Ye payment pehle hi process ho chuki (duplicate webhook / verify) -> dobara refund ya confirm nahi
+  if (booking.status === "cancelled" && booking.payment.paymentId === paymentId) return booking;
 
   // Hold expire hone ke baad kisi aur ne dates le li ho to? Paisa wapas.
   const clash = await Booking.exists({
@@ -44,9 +46,33 @@ async function confirmBooking(booking, paymentId) {
 
   if (updated) {
     sendBookingConfirmedEmails(updated._id).catch(() => {});
+    return updated;
   }
 
-  return updated || (await Booking.findById(booking._id));
+  // Yahan aaye matlab booking pending/expired nahi thi (guest ne payment ke beech cancel kar di).
+  // Paisa kat chuka hai, isliye wapas karo.
+  const current = await Booking.findById(booking._id);
+  if (current && current.status === "cancelled" && current.payment.paymentId !== paymentId) {
+    await refundOrphanPayment(paymentId, current.totalAmount, current);
+  }
+  return current;
+}
+
+// Payment ho gayi par booking confirm nahi ho sakti -> poora paisa wapas
+async function refundOrphanPayment(paymentId, amountInr, booking) {
+  try {
+    const refund = await getRazorpay().payments.refund(paymentId, { amount: Math.round(amountInr * 100) });
+    if (booking) {
+      booking.payment.paymentId = paymentId;
+      booking.payment.refundId = refund.id;
+      booking.payment.refundAmount = amountInr;
+      await booking.save();
+    }
+    return true;
+  } catch (err) {
+    console.log("Orphan payment refund failed (do it from Razorpay dashboard):", paymentId, err.message);
+    return false;
+  }
 }
 
 // Frontend: Razorpay popup success ke baad ye call hota hai
@@ -82,6 +108,14 @@ module.exports.webhook = async (req, res) => {
         await confirmBooking(booking, payment.id);
       } catch (err) {
         console.log("Webhook confirm issue:", err.message);
+      }
+    } else {
+      // Booking delete ho chuki thi par paisa aa gaya? Order hamara hi hai (notes.bookingId) to wapas karo.
+      try {
+        const order = await getRazorpay().orders.fetch(payment.order_id);
+        if (order.notes && order.notes.bookingId) await refundOrphanPayment(payment.id, payment.amount / 100, null);
+      } catch (err) {
+        console.log("Webhook orphan check failed:", err.message);
       }
     }
   }

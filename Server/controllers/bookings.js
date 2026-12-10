@@ -1,11 +1,15 @@
+const jwt = require("jsonwebtoken");
 const Booking = require("../models/Booking");
 const Listing = require("../models/Listing");
 const ExpressError = require("../utils/ExpressError");
 const getRazorpay = require("../utils/razorpay");
 const { sendBookingCancelledEmails } = require("../utils/bookingEmail");
+const { atIst, todayIst, DEFAULT_CHECK_IN } = require("../utils/stayTime");
 
 const DAY = 24 * 60 * 60 * 1000;
 const HOLD_MS = 15 * 60 * 1000; // payment ke liye 15 min
+const MAX_ADVANCE_DAYS = 365;   // isse zyada aage ki booking nahi
+const MAX_ACTIVE_HOLDS = 2;     // ek user ek saath itni hi unpaid holds rakh sakta hai
 const toUtcDay = (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
 // Ye dates kisi aur booking se takra rahi hain? (confirmed ya chalti hui pending hold)
@@ -19,6 +23,31 @@ const findClash = (listingId, checkIn, checkOut, excludeBookingId) =>
     $or: [{ status: "confirmed" }, { status: "pending", holdExpiresAt: { $gt: new Date() } }],
   });
 
+// Calendar ke liye: is listing ki aage ki booked / hold dates (koi personal detail nahi)
+module.exports.availability = async (req, res) => {
+  const now = new Date();
+
+  // Login user ki apni pending hold "booked" na dikhe (dobara Reserve karne pe server wo hold khud expire kar deta hai)
+  let myId = null;
+  try {
+    myId = jwt.verify(req.cookies && req.cookies.token, process.env.JWT_SECRET).id;
+  } catch {
+    myId = null; // guest / expired token: koi baat nahi, public data hai
+  }
+
+  const ranges = await Booking.find({
+    listing: req.params.listingId,
+    checkOut: { $gt: now },
+    $or: [
+      { status: "confirmed" },
+      { status: "pending", holdExpiresAt: { $gt: now }, ...(myId ? { guest: { $ne: myId } } : {}) },
+    ],
+  })
+    .select("checkIn checkOut -_id")
+    .sort("checkIn");
+  res.json({ ranges });
+};
+
 module.exports.create = async (req, res) => {
   const { listingId } = req.params;
   const checkIn = toUtcDay(req.body.checkIn);
@@ -28,12 +57,12 @@ module.exports.create = async (req, res) => {
   // Google se aaye user ka phone nahi hota; host ko contact dene ke liye number zaroori hai
   if (!req.user.phone) throw new ExpressError(400, "Please add your mobile number in Profile before booking");
 
-  if (checkIn < toUtcDay(new Date())) throw new ExpressError(400, "Check-in date cannot be in the past");
+  if (checkIn < todayIst()) throw new ExpressError(400, "Check-in date cannot be in the past");
   if (checkOut <= checkIn) throw new ExpressError(400, "Check-out must be after check-in");
   const nights = Math.round((checkOut - checkIn) / DAY);
   if (nights > 30) throw new ExpressError(400, "Maximum stay is 30 nights");
-
-  const listing = await Listing.findById(listingId);
+  if ((checkIn - todayIst()) / DAY > MAX_ADVANCE_DAYS) throw new ExpressError(400, `You can book at most ${MAX_ADVANCE_DAYS} days in advance`);
+const listing = await Listing.findById(listingId);
   if (!listing) throw new ExpressError(404, "Listing not found");
   if (listing.owner.equals(req.user._id)) throw new ExpressError(400, "You cannot book your own listing");
   if (guests > listing.maxGuests) throw new ExpressError(400, `This place allows maximum ${listing.maxGuests} guests`);
@@ -44,6 +73,12 @@ module.exports.create = async (req, res) => {
     { listing: listing._id, guest: req.user._id, status: "pending" },
     { status: "expired" }
   );
+
+  // Bina paisa diye dates rokne wale spam se bachav: ek user ki max 2 active holds
+  const activeHolds = await Booking.countDocuments({ guest: req.user._id, status: "pending", holdExpiresAt: { $gt: new Date() } });
+  if (activeHolds >= MAX_ACTIVE_HOLDS) {
+    throw new ExpressError(429, "You have unpaid bookings in progress. Complete or wait for them to expire (15 min).");
+  }
 
   // 1st check: dates free hain?
   if (await findClash(listing._id, checkIn, checkOut)) throw new ExpressError(409, "These dates are not available");
@@ -59,6 +94,8 @@ module.exports.create = async (req, res) => {
     guests,
     nights,
     totalAmount,
+    checkInTime: listing.checkInTime || "12:00",
+    checkOutTime: listing.checkOutTime || "11:00",
     holdExpiresAt: new Date(Date.now() + HOLD_MS),
   });
 
@@ -127,12 +164,14 @@ module.exports.cancel = async (req, res) => {
   const booking = await Booking.findOne({ _id: req.params.id, guest: req.user._id });
   if (!booking) throw new ExpressError(404, "Booking not found");
   if (!["pending", "confirmed"].includes(booking.status)) throw new ExpressError(400, "This booking cannot be cancelled");
-  if (booking.checkIn <= new Date()) throw new ExpressError(400, "Cannot cancel after check-in date");
+  // Check-in ka asli samay (IST): date + listing ka check-in time
+  const checkInAt = atIst(booking.checkIn, booking.checkInTime || DEFAULT_CHECK_IN);
+  if (checkInAt <= new Date()) throw new ExpressError(400, "Cannot cancel after check-in time");
 
   let refundAmount = 0;
   if (booking.status === "confirmed") {
     // Policy: check-in se 2+ din pehle = full refund, warna refund nahi
-    const daysLeft = (booking.checkIn - new Date()) / DAY;
+    const daysLeft = (checkInAt - new Date()) / DAY;
     refundAmount = daysLeft >= 2 ? booking.totalAmount : 0;
 
     if (refundAmount > 0 && booking.payment.paymentId) {

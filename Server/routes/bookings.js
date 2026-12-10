@@ -4,8 +4,19 @@ const { requireAuth } = require("../middleware/auth");
 const schemas = require("../schema");
 const bookings = require("../controllers/bookings");
 const payments = require("../controllers/payments");
+const rateLimit = require("express-rate-limit");
 
-router.post("/listings/:listingId/bookings", requireAuth, validate(schemas.booking), bookings.create);
+// Booking spam / dates block karne wale abuse se bachav
+const bookLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many booking attempts. Please try again in a few minutes." },
+});
+
+router.get("/listings/:listingId/availability", bookings.availability);
+router.post("/listings/:listingId/bookings", requireAuth, bookLimiter, validate(schemas.booking), bookings.create);
 router.get("/bookings/mine", requireAuth, bookings.mine);
 router.get("/bookings/host", requireAuth, bookings.host);
 router.patch("/bookings/:id/cancel", requireAuth, bookings.cancel);

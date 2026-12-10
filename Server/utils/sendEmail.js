@@ -53,7 +53,7 @@ const sendOtpEmail = async (to, otp, purpose = "signup") => {
       `,
     });
 
-    console.log("OTP email sent successfully:", data.id);
+    console.log("OTP email sent successfully:",data.id);
     return true;
   } catch (error) {
     console.error("Email send failed:", error);

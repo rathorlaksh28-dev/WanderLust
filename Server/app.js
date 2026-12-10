@@ -17,8 +17,7 @@ const payments = require("./controllers/payments");
 });
 
 const app = express();
-app.set("trust proxy", 1);
-if (process.env.NODE_ENV === "production"); // Render/Heroku ke peeche sahi IP
+if (process.env.NODE_ENV === "production") app.set("trust proxy", 1); // Render/Heroku ke peeche sahi IP
 
 app.use(helmet());
 app.use(cors({ origin: process.env.CLIENT_URL || "http://localhost:5173", credentials: true }));
@@ -46,6 +45,7 @@ app.use((err, req, res, next) => {
   let message = err.message;
 
   if (err.name === "CastError") { status = 400; message = "Invalid id"; }
+  else if (err.code === 11000 && err.keyPattern && err.keyPattern.listing && err.keyPattern.author) { status = 409; message = "You have already reviewed this stay"; }
   else if (err.code === 11000) { status = 409; message = `${Object.keys(err.keyPattern || {})[0] || "Value"} already exists`; }
   else if (err.name === "MulterError") { status = 400; }
   else if (status === 500) { console.error(err); message = "Something went wrong. Please try again later."; }

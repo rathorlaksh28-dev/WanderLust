@@ -5,6 +5,7 @@ import { useAuth } from "../context/AuthContext";
 import StarRating from "../components/StarRating";
 import ListingMap from "../components/ListingMap";
 import BookingBox from "../components/BookingBox";
+import DistanceFromMe from "../components/DistanceFromMe";
 import ImageWithFallback from "../components/ImageWithFallback";
 import { formatDate } from "../utils";
 
@@ -78,6 +79,7 @@ export default function ListingDetail() {
       <div className="mt-6 grid gap-8 md:grid-cols-3">
         <div className="md:col-span-2">
           <p className="text-sm text-gray-500">Hosted by <b>{listing.owner?.username}</b> · up to {listing.maxGuests} guests · {listing.category}</p>
+          <p className="mt-1 text-sm text-gray-500">Check-in from <b>{listing.checkInTime || "12:00"}</b> · Check-out by <b>{listing.checkOutTime || "11:00"}</b></p>
           <p className="mt-4 whitespace-pre-line">{listing.description}</p>
         </div>
 
@@ -86,6 +88,7 @@ export default function ListingDetail() {
 
       <h2 className="mb-3 mt-10 text-xl font-semibold">Where you'll be</h2>
       <ListingMap coordinates={listing.geometry.coordinates} />
+      <DistanceFromMe coordinates={listing.geometry.coordinates} />
       <p className="mt-1 text-xs text-gray-500">Exact address is shared after your booking is confirmed.</p>
 
       <h2 className="mb-3 mt-10 text-xl font-semibold">Reviews</h2>

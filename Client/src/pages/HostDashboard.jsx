@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import api, { getError } from "../api/axios";
 import { formatDate, formatPrice } from "../utils";
 import ImageWithFallback from "../components/ImageWithFallback";
+import ConfirmDialog from "../components/ConfirmDialog";
 
 export default function HostDashboard() {
   const navigate = useNavigate();
@@ -11,6 +12,8 @@ export default function HostDashboard() {
   const [stats, setStats] = useState({ totalBookings: 0, revenue: 0 });
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [toDelete, setToDelete] = useState(null); // delete se pehle confirm
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -51,16 +54,21 @@ export default function HostDashboard() {
     navigate(`/host/${listing._id}/edit`);
   };
 
-  // Delete – no popup, seedha API
-  const handleDelete = async (listing) => {
+  // Delete – pehle confirm popup, phir API
+  const handleDelete = async () => {
+    if (!toDelete) return;
     setError("");
     setMessage("");
+    setDeleting(true);
     try {
-      await api.delete(`/listings/${listing._id}`);
+      await api.delete(`/listings/${toDelete._id}`);
       setMessage("Listing deleted.");
       load();
     } catch (err) {
       setError(getError(err));
+    } finally {
+      setDeleting(false);
+      setToDelete(null);
     }
   };
 
@@ -190,7 +198,7 @@ export default function HostDashboard() {
               <button onClick={() => handleEdit(l)} className="text-brand">
                 Edit
               </button>
-              <button onClick={() => handleDelete(l)} className="text-red-600">
+              <button onClick={() => setToDelete(l)} className="text-red-600">
                 Delete
               </button>
             </div>
@@ -238,6 +246,16 @@ export default function HostDashboard() {
           </table>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(toDelete)}
+        title="Delete this listing?"
+        message={toDelete ? `"${toDelete.title}" and its reviews will be permanently deleted.` : ""}
+        confirmText="Delete listing"
+        loading={deleting}
+        onConfirm={handleDelete}
+        onCancel={() => !deleting && setToDelete(null)}
+      />
     </div>
   );
 }
